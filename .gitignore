@@ -25,10 +25,8 @@ logs/
 *.lot
 *.out.ps
 
-# Keep source, bibliography, figures, and optional compiled PDF out of git noise
-phase_5_manuscript/latex/main.pdf
-phase_5_manuscript/FedeCAGE_DT_OVERLEAF_UPLOAD.zip
-phase_5_manuscript/overleaf_upload_source/
+# Manuscript and Overleaf package are kept local, not in the public code repo
+phase_5_manuscript/
 
 # Intermediate/local experiment outputs
 phase_4_experiments/outputs/*

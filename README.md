@@ -34,7 +34,6 @@ phase_2_benchmark_design/          Benchmark protocol and scenario design
 phase_3_method_design/             Method formulation and algorithm notes
 phase_4_experiments/               Executable benchmark implementation
 phase_4_experiments/outputs/       Final benchmark result artifacts
-phase_5_manuscript/latex/          IEEEtran LaTeX source and figures
 ```
 
 ## Important Scripts
@@ -90,17 +89,6 @@ python extended_breakdowns.py \
   --max-feeders 5 \
   --seed 31 \
   --output-dir outputs/hpc_phase4_final_topk_96x5_e6_s3/summary_artifacts
-```
-
-## Manuscript Source
-
-The LaTeX source is in `phase_5_manuscript/latex/`. Build with:
-
-```bash
-pdflatex -interaction=nonstopmode main.tex
-bibtex main
-pdflatex -interaction=nonstopmode main.tex
-pdflatex -interaction=nonstopmode main.tex
 ```
 
 ## Data Sources

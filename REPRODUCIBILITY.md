@@ -93,13 +93,3 @@ summary_artifacts/screening_baselines.csv
 summary_artifacts/per_feeder_policy_breakdown.csv
 summary_artifacts/online_latency_proxy.csv
 ```
-
-## Building the LaTeX Source
-
-```bash
-cd phase_5_manuscript/latex
-pdflatex -interaction=nonstopmode main.tex
-bibtex main
-pdflatex -interaction=nonstopmode main.tex
-pdflatex -interaction=nonstopmode main.tex
-```
