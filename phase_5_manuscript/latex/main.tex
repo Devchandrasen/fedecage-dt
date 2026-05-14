@@ -1,0 +1,578 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+
+\newcommand{\argmin}{\mathop{\mathrm{arg\,min}}}
+\newcommand{\E}{\mathbb{E}}
+
+\begin{document}
+
+\title{FedeCAGE-DT: A Causal-Conformal Digital Twin for Efficient AC-Shielded Control of Active Distribution Networks}
+
+\author{Chandrasen Pandey}
+
+\maketitle
+
+\begin{abstract}
+Digital twins for active distribution networks are increasingly expected to move beyond visualization and forecasting toward operational decision support. This shift creates a difficult requirement: a twin must reason about topology transfer, privacy across feeder operators, action-dependent physical risk, stress scenarios, and the computational cost of repeated AC feasibility checks. This paper proposes FedeCAGE-DT, a causal-conformal digital-twin framework with a federated graph-learning layer, causal-inspired action-effect risk modeling, split-conformal risk prescreening, and a top-$k$ AC power-flow shield. The method is designed to preserve the safety benefit of an exhaustive AC shield while reducing the number of expensive feasibility calls required before authorizing a control action. Experiments are performed on five public pandapower distribution feeders enriched with OPSD time-series profiles, six operating and stress-test scenarios, five candidate battery actions per state, and three random seeds, yielding 14,400 AC-labeled action samples. The causal action-effect model attains the strongest infeasibility discrimination among the learned surrogates, with mean risk AUROC $0.9484\pm0.0022$. In closed-loop authorization, the proposed causal conformal top-2 AC shield achieves 0.5313 action rate versus 0.5407 for exhaustive oracle and price-threshold AC shields, preserves 98.25\% of the oracle safe-action rate, maintains zero physical violations, and reduces mean AC checks from 5.0000 to 1.8523 per state, a 62.95\% reduction. Additional price-threshold and linear-sensitivity top-2 screeners confirm that simple engineering screens are competitive on this discrete action set; relative to these simple top-2 screens, FedeCAGE-DT reduces checks by 7.39\% with a small conservative action-rate penalty. The results indicate that causal risk prescreening plus conformal filtering can make AC-shielded digital-twin control more computationally efficient without removing the final physics check.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Digital twin, active distribution network, causal action effect, conformal prediction, AC power flow, safety shield, smart grid.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Active distribution networks are becoming harder to operate with purely static planning assumptions. Photovoltaic (PV) generation, electric-vehicle charging, behind-the-meter storage, topology changes, and measurement degradation can change feeder operating margins within minutes. Digital twins are attractive in this setting because they can maintain a continuously updated representation of feeder states, forecast near-term behavior, and support control decisions. However, a monitoring-oriented twin is not sufficient for operational use. A control-facing twin must also answer whether a candidate action is trustworthy enough to authorize under the current topology, data quality, uncertainty, and physical constraints.
+
+The conventional path from measurement ingestion to prediction and then to recommendation has two weaknesses. First, a learned model can rank actions incorrectly under topology shift or compound stress, particularly when the test feeder differs from the feeder family used during training. Second, even a good predictor may be too expensive to use if every candidate action still requires exhaustive AC power-flow validation. In practical distribution operation, the final action must remain physically feasible, but the digital twin should reduce the number of expensive physics calls by prescreening candidates before the shield is invoked.
+
+Recent literature provides useful pieces of this problem. Causal inference has been used to identify directed risk propagation in power systems \cite{ghosh2024causal}. Physics-informed graph neural networks (GNNs) have been developed for topology-aware distribution-network decisions \cite{physicsgnn2024reconfiguration}. Digital-twin voltage-control studies show the value of twin-assisted decision support \cite{dtvoltage2024}. Federated learning and false-data-injection (FDI) studies show the importance of privacy-preserving learning and anomaly awareness in smart grids \cite{fedreview2025,fdia2025,distributedfdia2025}. Conformal prediction provides distribution-free calibration tools that are increasingly relevant for risk-aware decision systems \cite{vovk2005conformal,angelopoulos2024crc}. Yet these threads remain largely separate: the literature does not yet provide a reproducible framework that jointly integrates federated multi-feeder graph learning, causal action-risk reasoning, conformal risk certification, and AC-shielded closed-loop control.
+
+This paper proposes FedeCAGE-DT, a causal-conformal digital-twin framework for active distribution networks. The architecture contains a federated graph-learning path for privacy-preserving multi-feeder training, but the empirical headline in this manuscript is narrower: the best closed-loop authorization policy is a causal-inspired action-effect prescreener followed by conformal filtering and a final AC shield. The core idea is not to replace AC power flow, optimal power flow (OPF), or model predictive control (MPC). Instead, the proposed twin filters candidate actions and sends only a small certified subset to a final AC feasibility shield. This design keeps the final physics-based safety check in the loop while reducing the number of candidate AC solves.
+
+The main contributions are as follows.
+\begin{itemize}
+    \item A digital-twin architecture with a federated graph-learning layer for distribution feeders, where each feeder can be treated as a client and raw topology-time-series samples need not be pooled.
+    \item A causal-inspired action-effect risk model that factorizes base feeder risk and candidate-action risk, improving infeasibility discrimination under topology and scenario transfer.
+    \item A conformal risk prescreener that converts surrogate risk estimates into action-level eligibility decisions before physical validation.
+    \item A top-$k$ AC shield that performs final AC feasibility checks only for the highest-ranked certified candidates rather than for all candidate actions.
+    \item A reproducible benchmark using public OPSD profiles, pandapower feeders, six operating and stress-test scenarios, unshielded, AC-shielded, price-threshold, linear-sensitivity, and learned-screening baselines, threshold sensitivity, scenario breakdowns, and runtime analysis.
+\end{itemize}
+
+The rest of the paper is organized as follows. Section II positions the work against recent digital-twin, graph-learning, causal, federated, and security-aware grid studies. Section III defines the problem and presents the FedeCAGE-DT framework. Section IV gives the algorithmic details for causal risk certification and top-$k$ AC shielding. Section V describes the benchmark, datasets, scenarios, baselines, and metrics. Section VI reports prediction, closed-loop control, scenario, sensitivity, and runtime results. Section VII discusses the implications and limitations. Section VIII concludes the paper.
+
+\section{Related Work}
+
+\subsection{Digital Twins for Power-System Control}
+
+Digital twins for energy systems have moved from asset monitoring toward online simulation, control support, and resilience analysis. Recent voltage-control twins show that virtual feeder representations can reduce computational and sampling burden in distribution-control studies \cite{dtvoltage2024}. Such works motivate the present study, but they usually focus on a specific control task and do not jointly address federated learning, causal intervention analysis, conformal certification, and shield efficiency.
+
+\subsection{Graph Learning and Topology Transfer}
+
+Distribution networks are naturally graph structured. Physics-informed GNNs have been proposed for reconfiguration and topology-aware control \cite{physicsgnn2024reconfiguration}, while emerging graph-transfer studies aim to generalize across topology variations \cite{universalgraph2025}. These methods can encode electrical connectivity better than flat feature models, but a learned graph surrogate alone is not enough for action authorization. If its uncertainty is poorly calibrated under shift, it may either authorize unsafe actions or reject all actions. FedeCAGE-DT therefore combines graph and causal surrogates with conformal certification and a final AC shield.
+
+\subsection{Classical Fast Screening and OPF Approximations}
+
+Power-system reviewers will naturally compare learned screeners against classical approximations. The Baran-Wu DistFlow model introduced a widely used radial distribution-flow approximation \cite{baran1989reconfiguration}. Convex OPF and branch-flow relaxations provide powerful tools for radial networks \cite{lavaei2012zeroduality,farivar2013branchflow,gan2015exact,low2014convex}, while linear power-flow approximations offer fast voltage and loading estimates when operating points remain close to the linearization region \cite{bolognani2016linear}. Real-time and online OPF studies further show that fast tracking methods are important when DER conditions evolve quickly \cite{tang2017realtimeopf,dallanese2018opf_pursuit,bernstein2019feedback}. Robust and chance-constrained OPF methods address uncertainty through probabilistic or ambiguity-set constraints \cite{lubin2016robustchance,zhang2017distributionally,venzke2018chanceacopf}. Distributed OPF methods are also relevant for microgrids and active distribution systems \cite{dallanese2013opf,molzahn2017survey}. FedeCAGE-DT is complementary to these methods: it does not remove the final AC feasibility check, but tries to reduce how many candidate actions must be sent to that check. To address this comparison directly, the experiments include simple price-threshold and linear-sensitivity top-2 screening baselines in addition to learned graph and causal screeners.
+
+\subsection{Learning-Based OPF, Shielded Control, and Selective Decisions}
+
+Learning-based OPF and topology-control studies show that neural models can accelerate grid decisions, but they also highlight why physics validation and out-of-distribution caution are necessary. DeepOPF demonstrated that neural approximators can learn security-constrained DC-OPF mappings \cite{pan2021deepopf}, DeepOPF-V extended this acceleration to voltage-constrained AC-OPF \cite{huang2022deepopfv}, and compact optimization learning showed that compressed solution spaces can scale learned AC-OPF warm starts to large networks \cite{park2024compactopf}. Topology-transferable physics-guided graph models further support the use of graph learning for OPF under changing topology \cite{yang2024topologytransfer}. Data-driven voltage-control work based on deep reinforcement learning and multi-agent reinforcement learning provides additional evidence that learned controllers can be effective but require careful constraint handling \cite{wang2020autonomousvoltage,zhang2020voltvar,wang2020safevoltvar,gao2021consensusvoltvar}. The L2RPN/Grid2Op line of work established benchmark tasks for data-driven topology control under operational constraints \cite{marot2020l2rpn}. These studies are important predecessors, but FedeCAGE-DT studies a different operating mode: it uses learned risk ranking to reduce AC shield calls rather than using a learned policy as the final controller. Selective prediction and conformal risk control provide a principled vocabulary for abstaining under uncertainty \cite{vovk2005conformal,angelopoulos2024crc}. In the proposed framework, abstention is not treated as failure by itself; it is the desired outcome when the certified candidate set does not contain an AC-feasible low-risk action.
+
+\subsection{Causal and Factorized Grid Decision Models}
+
+Causal power-system studies emphasize directed failure propagation and intervention reasoning. Structural causal modeling provides the formal language for intervention queries such as $do(U=u)$ \cite{pearl2009causality}. Cascading-failure work shows that causal relationships may differ from physical adjacency and can help identify risk propagation pathways \cite{ghosh2024causal}. State-action factorization has also been explored for power-grid decision problems \cite{factorization2024}. FedeCAGE-DT uses this motivation at the distribution-control level: it separates baseline feeder-state risk from the incremental effect of a candidate action, then certifies the action before final physical validation.
+
+\subsection{Federated and Security-Aware Smart Grids}
+
+Federated intelligence is attractive for smart grids because feeder operators may not be able or willing to share raw measurements \cite{fedreview2025}. Related work has studied FDI detection and mitigation under federated learning \cite{fdia2025,distributedfdia2025}. Classical cyber-physical and smart-grid security work also shows that false-data attacks can affect state estimation, markets, and control systems unless physical consistency and measurement protection are considered \cite{xie2011integrity,hug2012vulnerability,pasqualetti2013attack,bi2014graphical}. Distribution-system state-estimation studies similarly motivate explicit measurement quality and state reconstruction checks before action \cite{hayes2015closedloopdsse,primadianto2017dsse,manitsas2012annstate}. Most of these studies are detection centered. In contrast, this paper evaluates how privacy-preserving or multi-feeder learning interacts with a control authorization loop. Security-inspired scenarios are included as stressors for action selection, while the claims remain focused on physical feasibility and risk-shield efficiency rather than full cyber-attack attribution.
+
+\subsection{Reproducible Grid Benchmarks}
+
+Reproducible grid benchmarks are essential for digital-twin control papers because private feeder measurements are rarely shareable. The Baran-Wu feeder remains a standard distribution-system test case \cite{baran1989reconfiguration}, SimBench provides larger benchmark grids for power-flow studies \cite{meinecke2020simbench}, OPSD provides public time-series traces \cite{opsd2020}, pandapower provides open AC power-flow simulation support \cite{pandapower2018}, and Grid2Op/L2RPN has helped normalize reproducible grid-control tasks \cite{marot2020l2rpn}. FedeCAGE-DT uses these public resources to keep the study auditable while still acknowledging that public scaled profiles are not a substitute for utility deployment data.
+
+\begin{table*}[t]
+\centering
+\caption{Positioning of FedeCAGE-DT Relative to Recent Research Threads}
+\label{tab:related}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{0.20\linewidth}p{0.15\linewidth}p{0.13\linewidth}p{0.13\linewidth}p{0.25\linewidth}}
+\toprule
+Research thread & Representative focus & Causal action risk & Federated multi-feeder learning & Gap addressed by FedeCAGE-DT \\
+\midrule
+Causal grid analysis \cite{ghosh2024causal} & Cascading-failure prediction & Yes & No & Extends causal reasoning from failure analysis to action-level distribution-control risk. \\
+Physics-informed graph control \cite{physicsgnn2024reconfiguration} & Reconfiguration and topology-aware learning & No & No & Adds conformal action certification and AC-shielded authorization. \\
+Digital-twin voltage control \cite{dtvoltage2024} & Twin-assisted voltage regulation & No & No & Broadens the twin from voltage-control support to multi-scenario risk-gated action authorization. \\
+DistFlow, convex OPF, and linear screens \cite{baran1989reconfiguration,lavaei2012zeroduality,farivar2013branchflow,bolognani2016linear} & Fast approximate feasibility analysis & No & No & Adds learned risk ranking and conformal prescreening before final AC validation. \\
+Learning-based OPF and grid-control benchmarks \cite{pan2021deepopf,huang2022deepopfv,park2024compactopf,marot2020l2rpn} & Accelerated OPF or topology decisions & Partial & No & Retains AC power-flow validation and studies AC-call reduction rather than learned control alone. \\
+Federated smart-grid intelligence \cite{fedreview2025} & Privacy and security review & Partial & Yes & Connects federated learning to closed-loop physical control metrics. \\
+FDI/anomaly detection \cite{fdia2025,distributedfdia2025} & Attack detection and mitigation & No & Partial & Evaluates attack-inspired stress in the action authorization loop. \\
+FedeCAGE-DT & Efficient safety-shielded distribution control & Yes & Yes & Integrates causal risk, conformal certification, top-$k$ AC shielding, and reproducible public benchmarks. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Problem Formulation}
+
+Let an active distribution feeder at time $t$ be represented as an attributed graph
+\begin{equation}
+    G_{k,t}=(V_k,E_k,A_{k,t},X_{k,t},Z_{k,t}),
+\end{equation}
+where $k$ indexes a feeder client, $V_k$ is the bus set, $E_k$ is the line or transformer set, $A_{k,t}$ is the topology matrix, $X_{k,t}$ contains load, renewable generation, voltage, price, and storage features, and $Z_{k,t}$ contains event and scenario indicators. A finite action set $\mathcal{U}$ contains candidate battery dispatch levels, where positive action means discharge and negative action means charging.
+
+For action $u\in\mathcal{U}$, the post-action AC outcome is
+\begin{equation}
+    y_{k,t}(u)=\left[v_{\min,k,t}(u), \ell_{\max,k,t}(u),
+    p^{loss}_{k,t}(u), r_{k,t}(u)\right],
+\end{equation}
+where $v_{\min}$ is minimum bus voltage, $\ell_{\max}$ is maximum line loading, $p^{loss}$ is real-power loss, and $r$ is a scalar physical risk. In this study,
+\begin{equation}
+\begin{split}
+    r_{k,t}(u)=&
+    \max(0,v_k^{safe}-v_{\min,k,t}(u))\\
+    &+\max(0,\ell_{\max,k,t}(u)-\ell^{safe})/100 .
+\end{split}
+\end{equation}
+An action is physically feasible if the AC power flow converges and satisfies
+\begin{equation}
+    v_{\min,k,t}(u) \geq v_k^{safe}, \quad
+    \ell_{\max,k,t}(u) \leq \ell^{safe}.
+\end{equation}
+
+The decision problem is to choose an authorized action
+\begin{equation}
+    u_{k,t}^{\star} =
+    \argmin_{u\in\mathcal{U}} C_{k,t}(u) + \rho \hat{r}_{k,t}(u)
+\end{equation}
+subject to conformal risk eligibility and final AC feasibility. Unlike a purely learned controller, FedeCAGE-DT never treats the surrogate as the final authority. The surrogate ranks and filters actions; the AC shield makes the final feasibility decision.
+
+\section{FedeCAGE-DT Method}
+
+Fig. \ref{fig:architecture} summarizes the proposed loop. Feeder clients build local graph states and train digital-twin models without pooling raw measurements. A causal action-effect layer ranks candidate controls, a conformal layer certifies upper risk, and a top-$k$ AC shield performs final physical feasibility checks before authorization.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.98\linewidth]{figures/fig1_fedecage_dt_architecture.png}
+\caption{Architecture of FedeCAGE-DT. The framework combines local graph-state construction, federated graph learning, causal action-effect risk estimation, conformal certification, and a top-$k$ AC power-flow shield. The final physical feasibility check remains AC-based; the learned twin reduces the number of candidates sent to that check. The figure shows the general top-$k$ mechanism; the main experiment uses $k=2$.}
+\label{fig:architecture}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig2_offline_online_workflow.png}
+\caption{Offline-to-online workflow. Exhaustive AC labeling is performed offline for all candidate actions. The online twin uses the learned action-effect model and conformal margin to prescreen candidates, then calls AC power flow only for the top-ranked eligible actions.}
+\label{fig:workflow}
+\end{figure}
+
+\subsection{Federated Graph Digital Twin}
+
+Each feeder client owns samples
+\begin{equation}
+    \mathcal{D}_k=\{(G_{k,t},u_{k,t},y_{k,t})\}_{t=1}^{T_k}.
+\end{equation}
+A graph encoder maps node features and adjacency into graph-level risk estimates:
+\begin{equation}
+    H_{k,t}^{(\ell+1)} =
+    \sigma\left(W_s^{(\ell)}H_{k,t}^{(\ell)}
+    + W_n^{(\ell)} A_{k,t}H_{k,t}^{(\ell)}\right),
+\end{equation}
+followed by graph pooling and a multi-output head for voltage, loading, loss, and risk. The federated objective is
+\begin{equation}
+    \min_{\theta} \sum_{k=1}^{K}\frac{n_k}{\sum_j n_j}\mathcal{L}_k(\theta),
+\end{equation}
+with weighted FedAvg aggregation \cite{mcmahan2017fedavg}
+\begin{equation}
+    \theta^{r+1}=\sum_{k\in S_r}\frac{n_k}{\sum_{j\in S_r} n_j}\theta_k^r .
+\end{equation}
+The implementation compares FedAvg graph learning with centralized graph and flat MLP baselines. The best closed-loop surrogate in the final study is the causal action-effect model described next.
+
+\subsection{Causal Action-Effect Risk Model}
+
+For each graph-action sample, feature extraction produces a state vector $\phi(G_{k,t})$ and action $u$. FedeCAGE-DT estimates action risk by decomposing risk into baseline state risk and action-induced effect:
+\begin{equation}
+    \hat{r}(G,u)=\hat{r}_0(G)+\widehat{\Delta r}(G,u).
+\end{equation}
+Here $\hat{r}_0(G)$ predicts the risk of the no-action state and $\widehat{\Delta r}(G,u)$ predicts the intervention effect
+\begin{equation}
+    \Delta r(G,u)=\E[r\mid do(U=u),G]-\E[r\mid do(U=0),G].
+\end{equation}
+This factorization reflects a causal graph in which operating scenario, topology status, load, renewable generation, and price influence physical risk, while the candidate battery action directly changes voltage and loading margins. The present benchmark is interventional rather than purely observational: for every feeder-state tuple, all five candidate actions are simulated and AC-labeled before any action-selection policy is evaluated. Consequently, the action-effect labels are not produced by a historical behavior policy and are not confounded by selective operator dispatch in the simulated twin. The term causal should therefore be read as a causal-inspired intervention factorization over complete simulated action labels, not as a claim of causal discovery from field observations. The model is implemented using random-forest regressors for the base-risk and action-effect components. This choice is computationally light, robust on tabular graph summaries, and produces an interpretable separation between state-driven and action-driven risk.
+
+\subsection{Conformal Risk Certificate}
+
+Let $\hat{r}_i$ be the predicted risk and $r_i$ the AC-labeled risk on calibration samples. The nonconformity score is
+\begin{equation}
+    s_i=|\hat{r}_i-r_i|.
+\end{equation}
+For significance level $\alpha=0.10$, the split-conformal threshold follows standard split-conformal calibration \cite{vovk2005conformal}. The same upper-risk construction is consistent with recent conformal risk-control views of bounding decision risk \cite{angelopoulos2024crc}. The threshold is
+\begin{equation}
+    q_{1-\alpha} =
+    \mathrm{Quantile}_{\lceil(n+1)(1-\alpha)\rceil/n}
+    \left(\{s_i\}_{i=1}^{n}\right).
+\end{equation}
+The conformal upper risk for a candidate action is then
+\begin{equation}
+    \bar{r}(G,u)=\hat{r}(G,u)+q_{1-\alpha}.
+\end{equation}
+An action is eligible for shielding if
+\begin{equation}
+    \bar{r}(G,u) \leq \tau_r,
+\end{equation}
+where $\tau_r=0.10$ in the main experiments. A stricter threshold $\tau_f=0.01$ distinguishes full low-risk actions from cautious actions for logging.
+
+\subsection{Top-$k$ AC Shield}
+
+The top-$k$ shield ranks conformal-eligible candidates by
+\begin{equation}
+    J(G,u)=\bar{r}(G,u)+\lambda |u|,
+\end{equation}
+where $\lambda=0.015$ penalizes excessive action magnitude. Instead of solving AC power flow for all actions, the shield checks only the $k$ lowest-score conformal-eligible actions. The first candidate satisfying AC feasibility is authorized; otherwise the twin abstains. The main configuration uses $k=2$ for a five-action candidate set.
+
+\begin{algorithm}[t]
+\caption{FedeCAGE-DT Top-$k$ Certified AC Shield}
+\label{alg:online}
+\begin{algorithmic}[1]
+\REQUIRE Graph state $G_{k,t}$, actions $\mathcal{U}$, risk model, $q_{1-\alpha}$, threshold $\tau_r$, constraints $\Omega$, budget $k$
+\ENSURE Authorized action $u^\star$ or abstention
+\STATE Build the local graph from measurements, topology, DER states, price, and scenario indicators.
+\FOR{each candidate action $u\in\mathcal{U}$}
+    \STATE Predict risk $\hat{r}(G_{k,t},u)$ with the causal action-effect model.
+    \STATE Compute upper risk $\bar{r}(G_{k,t},u)=\hat{r}(G_{k,t},u)+q_{1-\alpha}$.
+\ENDFOR
+\STATE Keep candidates with $\bar{r}(G_{k,t},u)\leq\tau_r$.
+\STATE Rank eligible candidates by $J(G,u)=\bar{r}(G,u)+\lambda |u|$.
+\FOR{each of the best $k$ ranked candidates}
+    \STATE Run AC power flow and test voltage, line-loading, and convergence constraints.
+    \IF{the candidate satisfies $\Omega$}
+        \STATE \textbf{return} the candidate action.
+    \ENDIF
+\ENDFOR
+\STATE \textbf{return} abstention.
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}[t]
+\caption{Offline Interventional Labeling and Conformal Calibration}
+\label{alg:offline}
+\begin{algorithmic}[1]
+\REQUIRE Feeders $\{\mathcal{N}_k\}$, profiles, scenarios $\mathcal{S}$, actions $\mathcal{U}$, constraints $\Omega$, level $\alpha$
+\ENSURE Trained action-effect model and conformal threshold $q_{1-\alpha}$
+\FOR{each feeder, time index, and scenario}
+    \STATE Construct graph state $G_{k,t,s}$.
+    \FOR{each candidate action $u\in\mathcal{U}$}
+        \STATE Inject battery dispatch into the feeder twin and solve AC power flow.
+        \STATE Store $v_{\min}(u)$, $\ell_{\max}(u)$, $p^{loss}(u)$, $r(u)$, and feasibility.
+    \ENDFOR
+\ENDFOR
+\STATE Split labeled tuples into training, calibration, and held-out evaluation groups.
+\STATE Fit $\hat{r}_0(G)$ and $\widehat{\Delta r}(G,u)$; set $\hat{r}(G,u)=\hat{r}_0(G)+\widehat{\Delta r}(G,u)$.
+\STATE Compute calibration residuals $s_i=|\hat{r}_i-r_i|$ and quantile $q_{1-\alpha}$.
+\STATE Export Algorithm~\ref{alg:online} with fixed $\alpha$, $\tau_r$, $\lambda$, $k$, and AC limits.
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experimental Design}
+
+\subsection{Datasets and Feeder Models}
+
+The public time-series profile is derived from the Open Power System Data (OPSD) time-series package, version 2020-10-06 \cite{opsd2020}. The processed profile contains hourly load, renewable generation, day-ahead price, lag features, and temporal encodings. Feeder physics is simulated using pandapower \cite{pandapower2018}. Five public feeder models are used: Baran-Wu 33-bus \cite{baran1989reconfiguration}, CIGRE medium-voltage, CIGRE low-voltage, Kerber village, and Kerber suburban networks. Distributed PV generators are attached to load buses and a controllable battery is attached to the terminal load bus.
+
+\begin{table}[t]
+\centering
+\caption{Feeder and DER Configuration}
+\label{tab:feeders}
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+Feeder & Buses & Lines & Traf. & Loads & Battery bus \\
+\midrule
+Baran-Wu 33-bus & 33 & 37 & 0 & 32 & 32 \\
+CIGRE MV & 15 & 15 & 2 & 18 & 13 \\
+CIGRE LV & 44 & 37 & 3 & 15 & 43 \\
+Kerber village & 116 & 114 & 1 & 57 & 115 \\
+Kerber suburban & 294 & 292 & 1 & 146 & 293 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\subsection{Scenarios}
+
+Six scenarios are evaluated. Normal operation uses the scaled OPSD load and renewable profile. High-PV operation multiplies renewable generation by 1.8 and reduces load by 15\%. EV peak multiplies load by 1.45. Line outage deterministically removes the line indexed by the time step modulo the number of in-service lines. FDI load bias multiplies load by 1.30 to emulate biased measurement/control input. Compound stress combines 1.55 load multiplier, 1.60 renewable multiplier, and line outage. The FDI load-bias case is a stress-test scenario for risk authorization, not a complete cybersecurity evaluation with attacker knowledge, stealth constraints, or residual-evasion modeling.
+
+\subsection{Actions, Splits, and Hyperparameters}
+
+The candidate action set is
+\begin{equation}
+    \mathcal{U}=\{-0.20,-0.10,0,0.10,0.20\}\;\mathrm{MW},
+\end{equation}
+where positive values are battery discharge. The main run uses 96 hourly states, five feeders, six scenarios, five candidate actions, and seeds 31, 37, and 41. This gives 14,400 AC-labeled action samples. Training uses all but the held-out feeder family plus time-based holdout samples. Calibration samples are selected from every fifth training graph state. Neural baselines are trained for six epochs with Adam, learning rate $10^{-3}$, SmoothL1 loss, and weighted risk loss. The conformal level is $\alpha=0.10$, the risk authorization threshold is $\tau_r=0.10$, and the full-action threshold is $\tau_f=0.01$.
+
+\subsection{Baselines}
+
+The comparison includes flat MLP surrogate, centralized graph surrogate, FedAvg graph surrogate, causal action-effect surrogate, unshielded learned policies, conformal-only policies, conformal plus full AC shield, conformal plus top-1 AC shield, conformal plus top-2 AC shield, an unshielded price-threshold controller, a price-threshold controller with exhaustive AC shielding, and an oracle exhaustive AC power-flow shield. The price-threshold controller is intentionally myopic rather than a true receding-horizon MPC: it chooses discharge above 0.056 EUR/kWh, charge below 0.044 EUR/kWh, and otherwise no action, then relies on the AC shield when enabled. Additional fast-screen baselines rank candidates using price-threshold, zero-action-margin, or linear-sensitivity scores and send only the top two candidates to the AC shield.
+
+\subsection{Metrics}
+
+Prediction metrics are voltage MAE, line-loading RMSE, risk MAE, risk AUROC, conformal rejection rate, and false-safe rate. Closed-loop metrics are action rate, abstention rate, physical violation rate, violation rate conditional on action, mean selected risk, oracle regret, mean AC checks per state, and AC check fraction. The most important control question is whether a method can retain the safe action rate of exhaustive AC shielding while reducing the number of AC feasibility calls.
+
+\subsection{Implementation Availability}
+
+The benchmark implementation, experiment scripts, final result artifacts, and LaTeX source are available at \url{https://github.com/Devchandrasen/fedecage-dt}. The repository includes the AC-label generation code, causal action-effect model, conformal calibration routine, top-$k$ AC-shield evaluation, classical screening baselines, summary scripts, and reproducibility instructions.
+
+\section{Results}
+
+\subsection{Prediction and Risk Discrimination}
+
+Table \ref{tab:prediction} reports the prediction summary with seed-level standard deviations. The causal action-effect model has the best risk AUROC, $0.9484\pm0.0022$, indicating the strongest infeasibility discrimination. Its conformal $q_{0.9}$ is $0.0435\pm0.0009$ and the pre-shield false-safe rate is $0.2445\pm0.0378$, which is why the AC shield remains mandatory. The centralized graph and MLP models have lower voltage and line-loading regression error, but their conformal upper-risk certificates reject all actions at the selected operating threshold in the closed-loop evaluation. This is an important result: lower continuous prediction error does not automatically imply useful safety authorization. In Table \ref{tab:prediction}, Rej. denotes conformal rejection rate at $\tau_r=0.10$.
+
+\begin{table*}[t]
+\centering
+\caption{Prediction Performance Across Three Seeds}
+\label{tab:prediction}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lccccc}
+\toprule
+Method & V MAE & Line RMSE & Risk MAE & AUROC & Rej. \\
+\midrule
+Causal action-effect & $0.0563{\pm}0.0047$ & $0.5433{\pm}0.0187$ & $0.1455{\pm}0.0028$ & $0.9484{\pm}0.0022$ & $0.4792{\pm}0.0378$ \\
+Central graph & $0.0276{\pm}0.0047$ & $0.2193{\pm}0.0155$ & $0.0539{\pm}0.0026$ & $0.8099{\pm}0.0093$ & $1.0000{\pm}0.0000$ \\
+FedAvg graph & $0.0755{\pm}0.0029$ & $0.7843{\pm}0.0161$ & $0.3010{\pm}0.0031$ & $0.7448{\pm}0.0186$ & $1.0000{\pm}0.0000$ \\
+MLP no graph & $0.0301{\pm}0.0035$ & $0.2176{\pm}0.0056$ & $0.0626{\pm}0.0053$ & $0.8066{\pm}0.0257$ & $1.0000{\pm}0.0000$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Closed-Loop Safety and Shield Efficiency}
+
+Table \ref{tab:policy} gives the main closed-loop result. Exhaustive oracle and price-threshold AC shields both check all five candidate actions and authorize actions in 0.5407 of states with zero physical violations. Unshielded causal and price-threshold policies act in every state but violate physical constraints in 0.4782 and 0.4593 of states, respectively. The causal conformal policy without AC shielding reduces action rate but still produces 0.4138 physical violation rate, confirming that conformal prescreening alone is not a physical safety certificate.
+
+The proposed causal conformal top-2 AC shield obtains 0.5313 action rate, zero physical violations, zero mean selected risk on authorized actions, and 1.8523 AC checks per state. The mean oracle-regret term is also zero for the actions it authorizes because the selected actions satisfy the same zero-risk feasibility criterion as the oracle shield; the remaining difference is abstention in states where the oracle finds an additional feasible action. Relative to the oracle shield, it preserves
+\begin{equation}
+    0.5313/0.5407=98.25\%
+\end{equation}
+of the safe-action rate while reducing AC checks by
+\begin{equation}
+    1-1.8523/5.0000=62.95\%.
+\end{equation}
+This is the main empirical finding relative to exhaustive AC shielding: the causal conformal twin does not replace the physics shield; it reduces the number of candidates that reach the shield.
+
+\begin{table*}[t]
+\centering
+\caption{Closed-Loop Policy Results}
+\label{tab:policy}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccc}
+\toprule
+Policy & Action rate & Abstention & Physical violation & AC checks/state & AC check fraction \\
+\midrule
+Oracle AC power-flow shield & 0.5407 & 0.4593 & 0.0000 & 5.0000 & 1.0000 \\
+Price-threshold AC shield & 0.5407 & 0.4593 & 0.0000 & 5.0000 & 1.0000 \\
+Causal conformal + full AC shield & 0.5313 & 0.4688 & 0.0000 & 2.6042 & 0.5208 \\
+Causal conformal + top-1 AC shield & 0.5123 & 0.4877 & 0.0000 & 0.9261 & 0.1852 \\
+\textbf{Causal conformal + top-2 AC shield} & \textbf{0.5313} & \textbf{0.4688} & \textbf{0.0000} & \textbf{1.8523} & \textbf{0.3705} \\
+Causal conformal only & 0.9261 & 0.0739 & 0.4138 & 0.0000 & 0.0000 \\
+Causal unshielded & 1.0000 & 0.0000 & 0.4782 & 0.0000 & 0.0000 \\
+Price-threshold unshielded & 1.0000 & 0.0000 & 0.4593 & 0.0000 & 0.0000 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+The seed-level summary in Table \ref{tab:policy_variability} shows that the closed-loop action rates and violation rates are stable across the three final seeds. The simple top-2 screeners are deterministic for the fixed benchmark, while the causal model's closed-loop top-2 decisions are unchanged across the selected random seeds.
+
+\begin{table}[t]
+\centering
+\caption{Closed-Loop Variability Across Seeds}
+\label{tab:policy_variability}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccc}
+\toprule
+Method & Action & Violation & AC checks/state \\
+\midrule
+Oracle AC shield & $0.5407{\pm}0.0000$ & $0.0000{\pm}0.0000$ & $5.0000{\pm}0.0000$ \\
+Price top-2 screen & $0.5407{\pm}0.0000$ & $0.0000{\pm}0.0000$ & $2.0000{\pm}0.0000$ \\
+Linear top-2 screen & $0.5407{\pm}0.0000$ & $0.0000{\pm}0.0000$ & $2.0000{\pm}0.0000$ \\
+FedeCAGE-DT top-2 & $0.5313{\pm}0.0000$ & $0.0000{\pm}0.0000$ & $1.8523{\pm}0.0000$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Fast-Screening Baselines}
+
+Table \ref{tab:screeners} adds classical-style fast screeners. The price-threshold and linear-sensitivity top-2 screens both match the exhaustive shield's 0.5407 action rate with zero physical violations and 2.0000 AC checks per state. This confirms the reviewer concern that simple engineering screens are strong competitors on a five-action battery-dispatch set. The proposed causal conformal top-2 shield uses fewer checks, 1.8523 per state, but is slightly more conservative, with 0.5313 action rate. The practical interpretation is therefore a Pareto tradeoff rather than an unconditional dominance claim: FedeCAGE-DT reduces AC calls below simple top-2 screens while retaining 98.25\% of the exhaustive safe-action rate. Relative to simple top-2 engineering screens, the AC-check reduction is
+\begin{equation}
+    1-1.8523/2.0000=7.39\%,
+\end{equation}
+which is modest but achieved with risk-aware ranking and explicit conformal rejection.
+
+\begin{table}[t]
+\centering
+\caption{Fast-Screening Baseline Comparison}
+\label{tab:screeners}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccc}
+\toprule
+Screen & Action rate & Violation & AC checks/state \\
+\midrule
+Price-threshold top-2 & 0.5407 & 0.0000 & 2.0000 \\
+Linear-sensitivity top-2 & 0.5407 & 0.0000 & 2.0000 \\
+Zero-margin top-2 & 0.5170 & 0.0000 & 2.0000 \\
+Causal conformal top-2 & 0.5313 & 0.0000 & 1.8523 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/screening_pareto_tradeoff.png}
+\caption{Pareto comparison between action rate and AC checks per state. Exhaustive shielding gives the highest safe-action reference at five checks per state; simple top-2 screeners are strong competitors; FedeCAGE-DT uses fewer checks than these top-2 screens with a small conservative action-rate penalty.}
+\label{fig:pareto}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/policy_action_safety_bars.png}
+\caption{Action rate, physical violation rate, and mean AC checks per state for major closed-loop policies. The proposed causal conformal top-2 AC shield retains nearly the same safe-action rate as exhaustive AC shielding while using far fewer AC feasibility checks.}
+\label{fig:policy_bars}
+\end{figure}
+
+\subsection{Scenario-Level Behavior}
+
+Table \ref{tab:scenario} reports the scenario-level comparison between the proposed top-2 shield and the exhaustive oracle shield. The top-2 method exactly matches the oracle action rate in normal, high-PV, line-outage, and FDI load-bias scenarios while using 20--40\% of the AC checks. In EV peak, both the oracle and the proposed method abstain because the stress level leaves no feasible candidate under the selected risk threshold. In compound stress, top-2 is more conservative than the oracle, authorizing 0.0795 versus 0.1364 action rate, but still maintains zero physical violations and reduces AC checks to 1.5682 per state.
+
+\begin{table}[t]
+\centering
+\caption{Scenario-Level Top-2 Shield Versus Oracle}
+\label{tab:scenario}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+Scenario & Top-2 action & Oracle action & Top-2 AC & Oracle AC \\
+\midrule
+Normal & 1.0000 & 1.0000 & 2.0000 & 5.0000 \\
+High PV & 1.0000 & 1.0000 & 2.0000 & 5.0000 \\
+Line outage & 0.9943 & 0.9943 & 2.0000 & 5.0000 \\
+FDI load bias & 0.1136 & 0.1136 & 1.7727 & 5.0000 \\
+EV peak & 0.0000 & 0.0000 & 1.7727 & 5.0000 \\
+Compound & 0.0795 & 0.1364 & 1.5682 & 5.0000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/scenario_action_ac_checks.png}
+\caption{Scenario-level action rate and AC checks per state for the exhaustive oracle and causal conformal top-2 shield. The compound-stress case is the main source of conservative action-rate loss.}
+\label{fig:scenario_checks}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Per-Feeder Top-2 Shield Breakdown}
+\label{tab:per_feeder}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+Feeder & Oracle act. & Top-2 act. & Top-2 AC & Viol. \\
+\midrule
+Baran-Wu & 0.5167 & 0.4917 & 1.7000 & 0.0000 \\
+CIGRE LV & 0.5000 & 0.5000 & 2.0000 & 0.0000 \\
+CIGRE MV & 0.5583 & 0.5000 & 1.0000 & 0.0000 \\
+Kerber suburban & 0.6667 & 0.6667 & 2.0000 & 0.0000 \\
+Kerber village & 0.5243 & 0.5243 & 2.0000 & 0.0000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/per_feeder_action_checks.png}
+\caption{Per-feeder action-rate retention and AC-check burden. The proposed top-2 shield matches the oracle action rate on three feeders and is conservative on Baran-Wu and CIGRE MV while preserving zero physical violations.}
+\label{fig:per_feeder}
+\end{figure}
+
+\subsection{Threshold Sensitivity}
+
+The threshold study varies $\tau_r$ from 0.01 to 0.15. Very strict thresholds 0.01 and 0.02 reject all causal conformal candidates. At 0.05, top-2 obtains 0.5019 action rate with zero physical violations and only 1.0732 AC checks per state. At 0.08, 0.10, and 0.15, the method maintains zero physical violations with action rates 0.5313, 0.5313, and 0.5341, respectively. This shows that the main result is not a single-point threshold artifact around $\tau_r=0.10$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/threshold_sensitivity.png}
+\caption{Risk-threshold sensitivity for the causal conformal top-2 AC shield. The method maintains zero physical violations across the practical threshold range while using substantially fewer AC checks than exhaustive shielding.}
+\label{fig:threshold}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Threshold Sensitivity for Causal Top-2 AC Shield}
+\label{tab:threshold}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{cccc}
+\toprule
+$\tau_r$ & Action rate & Violation & AC checks/state \\
+\midrule
+0.05 & 0.5019 & 0.0000 & 1.0732 \\
+0.08 & 0.5313 & 0.0000 & 1.8232 \\
+0.10 & 0.5313 & 0.0000 & 1.8523 \\
+0.15 & 0.5341 & 0.0000 & 1.8864 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Runtime}
+
+Table \ref{tab:runtime} summarizes runtime. The causal action-effect model trains in 0.889 s on the evaluated configuration, while neural baselines require 36.134 s for MLP, 102.646 s for FedAvg graph, and 141.048 s for centralized graph training. The full evaluation, scenario breakdown, and threshold sensitivity phases require additional runtime because they repeatedly evaluate candidate policies and AC shield calls. The runtime result supports the practical role of the causal prescreener: it is both the strongest infeasibility discriminator and the cheapest model to train in this benchmark.
+
+\begin{table}[t]
+\centering
+\caption{Runtime Summary}
+\label{tab:runtime}
+\begin{tabular}{llc}
+\toprule
+Component & Method & Mean seconds \\
+\midrule
+Train & Causal action-effect & 0.889 \\
+Train & MLP no graph & 36.134 \\
+Train & FedAvg graph & 102.646 \\
+Train & Central graph & 141.048 \\
+Evaluation & All methods & 364.602 \\
+Scenario breakdown & All methods & 424.277 \\
+Threshold sensitivity & All methods & 1103.645 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table \ref{tab:latency} gives an online latency proxy on the local Windows reproduction machine with Python 3.12 and an Intel64 CPU. The proxy uses measured end-to-end pandapower candidate-label generation time, 35.61 ms per candidate, and multiplies it by the mean number of AC checks per state. It is not optimized production dispatch code, but it gives the relevant order of magnitude for the shield burden: exhaustive shielding is approximately 178.05 ms/state, simple top-2 screening is 71.22 ms/state, and FedeCAGE-DT top-2 is 65.96 ms/state.
+
+\begin{table}[t]
+\centering
+\caption{Per-Decision AC-Call Latency Proxy}
+\label{tab:latency}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcc}
+\toprule
+Policy & AC checks/state & Proxy ms/state \\
+\midrule
+Oracle exhaustive AC shield & 5.0000 & 178.05 \\
+Price/linear top-2 AC screen & 2.0000 & 71.22 \\
+FedeCAGE-DT top-2 & 1.8523 & 65.96 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion and Scope of Evidence}
+
+The results support three observations. First, physical shielding remains essential. Conformal filtering without AC feasibility checking still produces a high violation rate in stressed states. Second, the learned prescreener must be aligned with the control decision, not merely accurate on average. The central graph and MLP baselines achieve lower voltage and line regression errors than the causal model, but their conformal certificates reject all actions at the chosen safety threshold. Third, causal action-effect factorization is useful for shield efficiency. By modeling the incremental effect of candidate actions, the causal surrogate identifies a small set of actions worth checking and preserves 98.25\% of the exhaustive shield's safe action rate.
+
+The experiment also clarifies the scope of the claim. FedeCAGE-DT does not prove that a learned model can safely control a distribution feeder without physics validation. The contribution is more specific and operationally relevant: causal conformal prescreening can reduce the computational burden of AC-shielded decision support while retaining the same final physical feasibility criterion. The added screening baselines show that price-threshold and linear-sensitivity top-2 screens are strong on this compact discrete action set. Therefore, the contribution should be read as a risk-aware AC-check reduction and interpretability framework, not as a claim that learned prescreening universally dominates all classical screens.
+
+The present evidence has bounded scope. The benchmark uses public feeders and scaled OPSD profiles rather than measured utility feeder deployments. The evaluation horizon is 96 hourly states, which is sufficient for a controlled AC-labeled benchmark but not for seasonal operation claims. The FDI load-bias case is a controlled stressor rather than a full adversarial threat model with attacker knowledge and residual stealth constraints. The action space is a discrete active-power battery-dispatch set, not a full mixed-integer OPF problem with topology switching and inverter reactive-power control. Finally, the federated graph layer is evaluated as part of the architecture and baseline set, while the best reported closed-loop policy is the causal-inspired action-effect prescreener. These qualifications keep the paper's claim precise: efficient AC-shielded action authorization on a reproducible multi-feeder benchmark.
+
+\section{Conclusion}
+
+This paper presented FedeCAGE-DT, a causal-conformal digital twin for efficient AC-shielded control of active distribution networks. The framework combines feeder graph representation, causal-inspired action-effect risk modeling, conformal risk prescreening, and a top-$k$ AC power-flow shield. On five public pandapower feeders enriched with OPSD profiles and six stress scenarios, the proposed causal conformal top-2 shield preserved 98.25\% of the exhaustive AC shield's safe-action rate, maintained zero physical violations, and reduced mean AC checks per state by 62.95\% relative to exhaustive shielding. Additional fast-screening baselines show that simple price-threshold and linear-sensitivity screens are competitive; relative to these top-2 screens, the proposed method gives a smaller 7.39\% AC-check reduction with a conservative action-rate penalty. Thus, the most defensible claim is not universal dominance but efficient, risk-aware AC-check reduction with explicit final physics validation.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

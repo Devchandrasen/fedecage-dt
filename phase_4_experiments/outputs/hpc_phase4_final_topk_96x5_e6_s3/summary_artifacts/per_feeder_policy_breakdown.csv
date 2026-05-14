@@ -1,0 +1,11 @@
+feeder,method,groups,action_rate,abstention_rate,physical_violation_rate,mean_ac_checks_per_state,ac_check_fraction
+case33bw,Oracle AC shield,120,0.5166666666666667,0.48333333333333334,0.0,5.0,1.0
+case33bw,FedeCAGE-DT top-2,120,0.49166666666666664,0.5083333333333333,0.0,1.7,0.34
+cigre_lv,Oracle AC shield,120,0.5,0.5,0.0,5.0,1.0
+cigre_lv,FedeCAGE-DT top-2,120,0.5,0.5,0.0,2.0,0.4
+cigre_mv,Oracle AC shield,120,0.5583333333333333,0.44166666666666665,0.0,5.0,1.0
+cigre_mv,FedeCAGE-DT top-2,120,0.5,0.5,0.0,1.0,0.2
+kerber_suburban,Oracle AC shield,120,0.6666666666666666,0.3333333333333333,0.0,5.0,1.0
+kerber_suburban,FedeCAGE-DT top-2,120,0.6666666666666666,0.3333333333333333,0.0,2.0,0.4
+kerber_village,Oracle AC shield,576,0.5243055555555556,0.4756944444444444,0.0,5.0,1.0
+kerber_village,FedeCAGE-DT top-2,576,0.5243055555555556,0.4756944444444444,0.0,2.0,0.4

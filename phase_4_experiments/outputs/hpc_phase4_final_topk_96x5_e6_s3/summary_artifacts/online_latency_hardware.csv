@@ -1,0 +1,2 @@
+platform,processor,machine,python,max_steps,max_feeders,seed,total_candidates,total_states,generation_sec,candidate_label_ms,note
+Windows-11-10.0.26200-SP0,"Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",AMD64,3.12.10,96,5,31,14400,2880.0,512.7699147000094,35.60902185416732,Latency proxy uses measured end-to-end pandapower candidate-label generation time; it is not optimized production dispatch code.

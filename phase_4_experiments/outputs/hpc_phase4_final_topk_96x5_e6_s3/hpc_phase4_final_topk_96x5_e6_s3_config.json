@@ -1,0 +1,14 @@
+{
+  "run_started": "20260513_083451",
+  "max_steps": 96,
+  "max_feeders": 5,
+  "epochs": 6,
+  "seeds": [
+    31,
+    37,
+    41
+  ],
+  "tag": "hpc_phase4_final_topk_96x5_e6_s3",
+  "combined_csv": "outputs/hpc_phase4_final_topk_96x5_e6_s3_combined.csv",
+  "summary_csv": "outputs/hpc_phase4_final_topk_96x5_e6_s3_summary.csv"
+}

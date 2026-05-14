@@ -1,0 +1,4 @@
+method,action_rate,abstention_rate,physical_violation_rate,mean_selected_risk,mean_ac_checks_per_state,ac_check_fraction,groups
+price_threshold_top2_ac_shield,0.540719696969697,0.45928030303030304,0.0,0.0,2.0,0.4,1056
+zero_margin_top2_ac_shield,0.5170454545454546,0.48295454545454547,0.0,0.0,2.0,0.4,1056
+linear_sensitivity_top2_ac_shield,0.540719696969697,0.45928030303030304,0.0,0.0,2.0,0.4,1056

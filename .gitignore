@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+env/
+
+# Local logs and job outputs
+logs/
+*.out
+*.err
+*.log
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+*.toc
+*.lof
+*.lot
+*.out.ps
+
+# Keep source, bibliography, figures, and optional compiled PDF out of git noise
+phase_5_manuscript/latex/main.pdf
+phase_5_manuscript/FedeCAGE_DT_OVERLEAF_UPLOAD.zip
+phase_5_manuscript/overleaf_upload_source/
+
+# Intermediate/local experiment outputs
+phase_4_experiments/outputs/*
+
+# Preserve final reported result artifacts
+!phase_4_experiments/outputs/hpc_phase4_final_topk_96x5_e6_s3/
+phase_4_experiments/outputs/hpc_phase4_final_topk_96x5_e6_s3/*
+!phase_4_experiments/outputs/hpc_phase4_final_topk_96x5_e6_s3/*.csv
+!phase_4_experiments/outputs/hpc_phase4_final_topk_96x5_e6_s3/*.json
+!phase_4_experiments/outputs/hpc_phase4_final_topk_96x5_e6_s3/summary_artifacts/
+phase_4_experiments/outputs/hpc_phase4_final_topk_96x5_e6_s3/summary_artifacts/*
+!phase_4_experiments/outputs/hpc_phase4_final_topk_96x5_e6_s3/summary_artifacts/*.csv
+!phase_4_experiments/outputs/hpc_phase4_final_topk_96x5_e6_s3/summary_artifacts/*.png
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
